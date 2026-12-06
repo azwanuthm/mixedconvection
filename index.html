@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio Olakan Campuran — P&P Pemindahan Haba</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    input[type="range"] { accent-color: #2563eb; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased">
+  <div class="max-w-[1440px] mx-auto p-3 md:p-4">
+    <!-- Bar Atas -->
+    <header class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-4 py-2.5 mb-3 shadow-sm">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700 rounded">P&P Terma & Bendalir</span>
+          <h1 class="text-base md:text-lg font-bold text-slate-900">Studio Olakan Campuran (Mixed Convection)</h1>
+        </div>
+        <p class="text-xs text-slate-500">Interaksi aliran paksaan & daya apungan, nisbah Richardson (Ri), prob maya & pengiraan langkah demi langkah</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnQuiz" class="text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300 px-2.5 py-1.5 rounded-lg hover:bg-amber-50 hover:border-amber-300 transition">
+          👁 Mod Uji Pemahaman
+        </button>
+        <button id="btnPause" class="text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300 px-2.5 py-1.5 rounded-lg hover:bg-amber-200 transition">
+          ⏸ Jeda
+        </button>
+        <label class="flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer bg-slate-100 px-2.5 py-1.5 rounded-lg">
+          <input type="checkbox" id="toggleCallouts" checked class="rounded text-blue-600" />
+          Kad Terapung
+        </label>
+        <label class="flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer bg-slate-100 px-2.5 py-1.5 rounded-lg">
+          <input type="checkbox" id="toggleBL" checked class="rounded text-blue-600" />
+          Keratan & Sempadan
+        </label>
+        <button id="btnFullscreen" class="text-xs font-semibold bg-slate-900 text-white px-3 py-1.5 rounded-lg hover:bg-slate-700 transition">
+          Skrin Penuh ↗
+        </button>
+      </div>
+    </header>
+
+    <!-- Bar Navigasi 4 Tab -->
+    <nav class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-1.5 mb-3 shadow-sm">
+      <div class="flex flex-wrap gap-1.5" role="tablist">
+        <button data-tab="sim" class="tab-btn px-3.5 py-1.5 text-xs font-bold rounded-lg transition bg-blue-600 text-white shadow-xs">
+          1. Simulasi & Visualisasi
+        </button>
+        <button data-tab="calc" class="tab-btn px-3.5 py-1.5 text-xs font-semibold rounded-lg transition text-slate-600 hover:bg-slate-100">
+          2. Pengiraan Langkah demi Langkah
+        </button>
+        <button data-tab="compare" class="tab-btn px-3.5 py-1.5 text-xs font-semibold rounded-lg transition text-slate-600 hover:bg-slate-100">
+          3. Bandingkan Mod & Konteks P&P
+        </button>
+        <button data-tab="notes" class="tab-btn px-3.5 py-1.5 text-xs font-semibold rounded-lg transition text-slate-600 hover:bg-slate-100">
+          4. Nota Teori
+        </button>
+      </div>
+      <div id="activeContextPill" class="text-[11px] font-mono text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg"></div>
+    </nav>
+
+    <!-- TAB 1: SIMULASI & VISUALISASI (3-ZON) -->
+    <main id="tab-sim" class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      
+      <!-- ZON KIRI: Pratetap, Geometri & Parameter -->
+      <section class="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm flex flex-col gap-3">
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">1. Pratetap Senario Nyata</h2>
+            <span id="customBadge" class="hidden text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">Tersuai</span>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5" id="presetContainer">
+            <button data-preset="pcb" class="preset-btn text-left text-xs p-2 rounded-lg border transition">
+              Papan Litar (PCB)<span class="block text-[10px] opacity-80">Plat • Assisting</span>
+            </button>
+            <button data-preset="opposing" class="preset-btn text-left text-xs p-2 rounded-lg border transition">
+              Plat Menentang<span class="block text-[10px] opacity-80">Plat • Opposing</span>
+            </button>
+            <button data-preset="pipe" class="preset-btn text-left text-xs p-2 rounded-lg border transition">
+              Paip Stim Melintang<span class="block text-[10px] opacity-80">Silinder • Udara</span>
+            </button>
+            <button data-preset="sphere" class="preset-btn text-left text-xs p-2 rounded-lg border transition">
+              Sfera Keluli Panas<span class="block text-[10px] opacity-80">Sfera • Transverse</span>
+            </button>
+            <button data-preset="forced" class="preset-btn text-left text-xs p-2 rounded-lg border transition">
+              Paksaan Dominan<span class="block text-[10px] opacity-80">Ri &lt; 0.1 • Air</span>
+            </button>
+            <button data-preset="natural" class="preset-btn text-left text-xs p-2 rounded-lg border transition">
+              Semulajadi Dominan<span class="block text-[10px] opacity-80">Ri &gt; 10 • Udara</span>
+            </button>
+          </div>
+        </div>
+
+        <hr class="border-slate-100" />
+
+        <div class="space-y-2">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">2. Geometri & Bendalir</h2>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Geometri Permukaan</label>
+            <select id="geometry" class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
+              <option value="plate">Plat Menegak (Assisting / Opposing)</option>
+              <option value="cylinder">Silinder Mendatar (Aliran Melintang)</option>
+              <option value="sphere">Sfera (Aliran Melintang)</option>
+            </select>
+          </div>
+
+          <!-- Arah Aliran Paksaan (Khusus untuk Plat Menegak) -->
+          <div id="flowDirBox" class="p-2 rounded-lg bg-indigo-50/70 border border-indigo-200">
+            <label class="block text-[11px] font-semibold text-indigo-900 mb-1.5">Arah Aliran Paksaan (V<sub>∞</sub>)</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button data-dir="up" class="dir-btn py-1 text-xs font-bold rounded-md border transition">↑ Ke Atas</button>
+              <button data-dir="down" class="dir-btn py-1 text-xs font-bold rounded-md border transition">↓ Ke Bawah</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Jenis Bendalir</label>
+            <select id="fluid" class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
+              <option value="air">Udara (Pr ≈ 0.71)</option>
+              <option value="water">Air (Pr ≈ 3 – 7)</option>
+              <option value="oil">Minyak Enjin (Pr tinggi)</option>
+            </select>
+          </div>
+        </div>
+
+        <hr class="border-slate-100" />
+
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">3. Parameter Operasi</h2>
+            <button id="btnFlipTemp" title="Songsangkan suhu permukaan dan suhu ambien" class="text-[11px] font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 px-2 py-0.5 rounded-md transition">
+              ⇄ Tukar Panas/Sejuk
+            </button>
+          </div>
+          
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-medium text-slate-700">Suhu Permukaan (T<sub>s</sub>)</span>
+              <span id="valTs" class="font-bold text-red-600">85 °C</span>
+            </div>
+            <input type="range" id="sliderTs" min="5" max="150" value="85" step="1" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-medium text-slate-700">Suhu Ambien (T<sub>∞</sub>)</span>
+              <span id="valTinf" class="font-bold text-blue-600">25 °C</span>
+            </div>
+            <input type="range" id="sliderTinf" min="5" max="150" value="25" step="1" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-medium text-slate-700">Halaju Paksaan (V<sub>∞</sub>)</span>
+              <span id="valVel" class="font-bold text-indigo-700">0.45 m/s</span>
+            </div>
+            <input type="range" id="sliderVel" min="0.01" max="2.50" value="0.45" step="0.01" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-medium text-slate-700" id="lblSize">Panjang Plat (L)</span>
+              <span id="valSize" class="font-bold text-slate-800">0.25 m</span>
+            </div>
+            <input type="range" id="sliderSize" min="0.05" max="1.00" value="0.25" step="0.05" class="w-full" />
+          </div>
+        </div>
+
+        <!-- Kotak Diagnosis / Sanity Check -->
+        <div id="diagnosisBox" class="mt-auto p-3 rounded-lg border text-xs leading-relaxed"></div>
+      </section>
+
+      <!-- ZON TENGAH: Kanvas Simulasi 2D Masa Nyata + Prob Maya -->
+      <section class="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-3 shadow-sm flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Visualisasi Aliran Campuran & Prob Maya (2D)</span>
+          <div class="flex items-center gap-1.5">
+            <span id="modeBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Assisting</span>
+            <span id="regimeBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800">Campuran</span>
+          </div>
+        </div>
+        <div class="relative w-full flex-1 min-h-[420px] lg:min-h-[540px] border border-slate-200 rounded-lg overflow-hidden cursor-crosshair">
+          <canvas id="simCanvas" class="w-full h-full block"></canvas>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 mt-2 px-1">
+          <span>Tip: Gerakkan kursor pada kanvas untuk <strong>Prob Suhu & Halaju</strong> • Garis <strong class="text-indigo-600">A–A'</strong> ialah keratan graf</span>
+          <span id="corrLabel" class="font-mono text-slate-700 font-semibold"></span>
+        </div>
+      </section>
+
+      <!-- ZON KANAN: 2 Graf Adaptif + Kad Metrik Gelap & Skala Richardson -->
+      <section class="lg:col-span-3 flex flex-col gap-3">
+        <!-- Graf 1 (Adaptif) -->
+        <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
+          <div class="flex justify-between items-center mb-1">
+            <h3 id="chart1Title" class="text-xs font-bold text-slate-700">Profil Halaju u(y)</h3>
+            <span id="chart1Meta" class="text-[10px] font-mono font-semibold text-blue-600">-</span>
+          </div>
+          <canvas id="chart1" height="128" class="w-full"></canvas>
+          <p id="chart1Caption" class="text-[10px] text-slate-500 mt-1 leading-tight"></p>
+        </div>
+
+        <!-- Graf 2 (Adaptif) -->
+        <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
+          <div class="flex justify-between items-center mb-1">
+            <h3 id="chart2Title" class="text-xs font-bold text-slate-700">Profil Suhu T(y)</h3>
+            <span id="chart2Meta" class="text-[10px] font-mono font-semibold text-rose-600">-</span>
+          </div>
+          <canvas id="chart2" height="128" class="w-full"></canvas>
+          <p id="chart2Caption" class="text-[10px] text-slate-500 mt-1 leading-tight"></p>
+        </div>
+
+        <!-- Kad Metrik Gelap + Skala Logaritma Ri -->
+        <div class="bg-slate-900 text-slate-100 rounded-xl p-3.5 shadow-sm flex-1 flex flex-col justify-between">
+          <div class="flex items-center justify-between border-b border-slate-700 pb-2 mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-indigo-400">Metrik Olakan Campuran</span>
+            <span id="metricTf" class="text-[11px] font-mono bg-slate-800 px-2 py-0.5 rounded text-slate-300">T_f = 55.0°C</span>
+          </div>
+
+          <!-- Mod Uji Pemahaman Overlay -->
+          <div id="quizMetricsBox" class="hidden my-auto py-6 text-center space-y-2">
+            <div class="text-xs font-bold text-amber-300 uppercase">Mod Uji Pemahaman Aktif</div>
+            <p class="text-[11px] text-slate-300">Kira Re, Gr, Ri, Nu<sub>mixed</sub>, h dan q" secara manual dahulu.</p>
+            <button id="btnRevealQuick" class="text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg">Dedah Keputusan</button>
+          </div>
+
+          <div id="liveMetricsBox" class="space-y-1.5 text-xs font-mono">
+            <div class="flex justify-between"><span class="text-slate-400">Reynolds (Re)</span><span id="mRe" class="font-bold text-white">-</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Grashof (Gr)</span><span id="mGr" class="font-bold text-white">-</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Richardson (Ri)</span><span id="mRi" class="font-bold text-amber-300">-</span></div>
+
+            <!-- Skala Logaritma Ri (0.01 .. 100) -->
+            <div class="pt-1 pb-1.5">
+              <div class="relative h-2.5 w-full rounded-full overflow-hidden flex bg-slate-800">
+                <div class="w-1/4 bg-blue-500" title="Paksaan Dominan (Ri < 0.1)"></div>
+                <div class="w-2/4 bg-purple-500" title="Campuran (0.1 ≤ Ri ≤ 10)"></div>
+                <div class="w-1/4 bg-orange-500" title="Semulajadi Dominan (Ri > 10)"></div>
+              </div>
+              <div class="relative h-3 w-full">
+                <div id="riMarker" class="absolute -top-3 -translate-x-1/2 transition-all duration-300" style="left:50%">
+                  <div class="w-3 h-3 bg-white border-2 border-slate-900 rounded-full shadow"></div>
+                </div>
+              </div>
+              <div class="flex justify-between text-[9px] text-slate-400 -mt-1">
+                <span>0.01</span><span class="text-blue-400">0.1</span><span class="text-purple-400">1.0</span><span class="text-orange-400">10</span><span>100</span>
+              </div>
+            </div>
+
+            <div class="flex justify-between pt-1 border-t border-slate-800"><span class="text-slate-400">Nu<sub>F</sub> | Nu<sub>N</sub></span><span id="mNuSplit" class="text-slate-200">-</span></div>
+            <div class="flex justify-between"><span class="text-slate-300">Nu<sub>mixed</sub> (n=3)</span><span id="mNuMix" class="font-bold text-emerald-400">-</span></div>
+            <div class="flex justify-between"><span class="text-slate-300">Pekali Haba (h̄)</span><span id="mH" class="font-bold text-cyan-300">-</span></div>
+            <div class="flex justify-between"><span class="text-slate-300">Fluks Haba (q")</span><span id="mQflux" class="font-bold text-amber-300">-</span></div>
+            <div class="flex justify-between"><span id="mQTotalLbl" class="text-slate-300">Kadar Haba (Q̇/W)</span><span id="mQTotal" class="font-bold text-rose-400">-</span></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 2: PENGIRAAN LANGKAH DEMI LANGKAH -->
+    <section id="tab-calc" class="hidden space-y-3">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
+          <div>
+            <h2 class="text-sm md:text-base font-bold text-slate-900">Pecahan Pengiraan Olakan Campuran (Langkah demi Langkah)</h2>
+            <p class="text-xs text-slate-500">Semua nilai dikemas kini secara langsung mengikut parameter pada Tab Simulasi.</p>
+          </div>
+          <button data-goto="sim" class="goto-btn text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100">
+            ← Ubah Parameter di Simulasi
+          </button>
+        </div>
+        <div id="calcContent" class="space-y-4"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: BANDINGKAN MOD & KONTEKS P&P -->
+    <section id="tab-compare" class="hidden space-y-3">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
+          <div>
+            <h2 class="text-sm md:text-base font-bold text-slate-900">Perbandingan Mod Aliran & Analisis Ralat Pengabaian Apungan</h2>
+            <p class="text-xs text-slate-500">Lihat perbezaan sebenar antara Paksaan Sahaja, Semulajadi Sahaja, Assisting, dan Opposing pada parameter semasa.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btnFlipTempCompare" class="text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 px-3 py-1.5 rounded-lg transition">
+              ⇄ Tukar Panas ↔ Sejuk
+            </button>
+            <button data-goto="sim" class="goto-btn text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100">
+              ← Kembali ke Simulasi
+            </button>
+          </div>
+        </div>
+        <div id="compareContent" class="space-y-4"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: NOTA TEORI RINGKAS -->
+    <section id="tab-notes" class="hidden space-y-3">
+      <div class="bg-white border border-slate-200 rounded-xl p-5 md:p-6 shadow-sm space-y-5">
+        <header class="border-b border-slate-100 pb-3">
+          <h2 class="text-base md:text-lg font-bold text-slate-900">Nota Teori Olakan Campuran (Mixed Convection)</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Panduan rujukan pantas konsep pemindahan haba peringkat sarjana muda (Incropera &amp; Çengel).</p>
+        </header>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-orange-50/70 p-4 rounded-xl border border-orange-200">
+            <h3 class="text-xs font-bold text-orange-800 uppercase tracking-wider mb-2">1. Olakan Semulajadi (Natural / Free)</h3>
+            <p class="text-xs text-slate-700 leading-relaxed mb-2">
+              Pergerakan bendalir dijana sepenuhnya oleh <strong>daya apungan (buoyancy)</strong> akibat perubahan ketumpatan ($\Deltaho$) daripada perbezaan suhu.
+            </p>
+            <ul class="text-xs text-slate-700 list-disc pl-4 space-y-1">
+              <li>Nombor tanpa dimensi utama: <strong>Grashof (Gr)</strong> &amp; <strong>Rayleigh (Ra = Gr·Pr)</strong>.</li>
+              <li>Bendalir panas (kurang tumpat) naik ke atas; bendalir sejuk turun ke bawah.</li>
+            </ul>
+          </div>
+
+          <div class="bg-blue-50/70 p-4 rounded-xl border border-blue-200">
+            <h3 class="text-xs font-bold text-blue-800 uppercase tracking-wider mb-2">2. Olakan Paksaan (Forced)</h3>
+            <p class="text-xs text-slate-700 leading-relaxed mb-2">
+              Bendalir dipaksa mengalir merentasi permukaan oleh punca mekanikal luaran seperti <strong>kipas, pam, atau tiupan angin</strong>.
+            </p>
+            <ul class="text-xs text-slate-700 list-disc pl-4 space-y-1">
+              <li>Nombor tanpa dimensi utama: <strong>Reynolds (Re = V<sub>∞</sub>·L / ν)</strong>.</li>
+              <li>Daya inersia aliran mendominasi berbanding daya apungan terma.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bg-purple-50/70 p-4 rounded-xl border border-purple-200">
+          <h3 class="text-xs font-bold text-purple-800 uppercase tracking-wider mb-2">3. Kriteria Nisbah Richardson (Ri = Gr / Re²)</h3>
+          <p class="text-xs text-slate-700 mb-3">Mengukur nisbah daya apungan kepada daya inersia untuk menentukan sama ada kesan olakan semulajadi boleh diabaikan atau wajib diambil kira:</p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-center">
+            <div class="bg-white p-3 rounded-lg border border-blue-200">
+              <div class="font-mono font-bold text-blue-700 text-sm">Ri &lt; 0.1</div>
+              <div class="text-xs font-bold text-slate-700 mt-0.5">Paksaan Dominan</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">Kesan apungan boleh diabaikan (&lt; 5% ralat).</div>
+            </div>
+            <div class="bg-white p-3 rounded-lg border-2 border-purple-400">
+              <div class="font-mono font-bold text-purple-700 text-sm">0.1 ≤ Ri ≤ 10</div>
+              <div class="text-xs font-bold text-slate-700 mt-0.5">Olakan Campuran (Mixed)</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">Kedua-dua mekanisme signifikan &amp; saling mempengaruhi.</div>
+            </div>
+            <div class="bg-white p-3 rounded-lg border border-orange-200">
+              <div class="font-mono font-bold text-orange-700 text-sm">Ri &gt; 10</div>
+              <div class="text-xs font-bold text-slate-700 mt-0.5">Semulajadi Dominan</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">Kesan halaju paksaan boleh diabaikan.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5 text-xs text-slate-700">
+          <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">4. Mod Interaksi &amp; Korelasi Gabungan Kuasa Tiga (n = 3)</h3>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold w-32 text-center shrink-0">Assisting (+)</span>
+            <span>Aliran paksaan &amp; apungan <strong>searah</strong>. Lapisan sempadan menipis, halaju dinding melonjak (*overshoot*), pemindahan haba meningkat: <code class="bg-white px-1.5 py-0.5 rounded border font-mono">Nu³ = Nu_F³ + Nu_N³</code>.</span>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold w-32 text-center shrink-0">Opposing (−)</span>
+            <span>Aliran paksaan &amp; apungan <strong>bertentangan</strong>. Menyebabkan *flow reversal* berhampiran dinding dan menurunkan kadar haba: <code class="bg-white px-1.5 py-0.5 rounded border font-mono">Nu³ = |Nu_F³ − Nu_N³|</code>.</span>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold w-32 text-center shrink-0">Transverse (+)</span>
+            <span>Aliran paksaan mendatar <strong>berserenjang (90°)</strong> dengan apungan menegak (Silinder &amp; Sfera). Kepulan haba melencong condong: <code class="bg-white px-1.5 py-0.5 rounded border font-mono">Nu³ = Nu_F³ + Nu_N³</code>.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
