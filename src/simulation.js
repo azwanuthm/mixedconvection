@@ -40,6 +40,12 @@ function ambientBgColor(Tinf) {
   return 'rgb(248, 250, 252)';
 }
 
+// Ketebalan lapisan sempadan halaju (δ) mengecil apabila Re meningkat
+function getDynamicMaxBL(res) {
+  const reFactor = Math.max(0.08, Math.min(0.24, 0.25 - 0.028 * Math.log10(Math.max(10, res.Re))));
+  return res.hasReversal ? Math.min(0.26, reFactor * 1.25) : reFactor;
+}
+
 function getPlateBLFrac(progress, maxFrac) {
   const p = Math.max(0, Math.min(1, progress));
   return maxFrac * Math.pow(p, 0.35);
@@ -79,6 +85,27 @@ export class MixedConvectionSim {
     }
   }
 
+  // Geometri berskala dinamik mengikut gelangsar L / D (0.05 m .. 1.00 m)
+  getPlateBounds(W, H, size) {
+    const fracH = 0.34 + ((size - 0.05) / 0.95) * 0.42; // 34% .. 76% tinggi kanvas
+    const y1 = 0.50 - fracH / 2;
+    const y2 = 0.50 + fracH / 2;
+    return { pxNorm: 0.25, y1Norm: y1, y2Norm: y2, px: W * 0.25, py1: H * y1, py2: H * y2 };
+  }
+
+  getBodyRadius(W, H, size, isSphere) {
+    const baseFrac = (isSphere ? 0.068 : 0.060) + ((size - 0.05) / 0.95) * 0.065; // Berkadar dengan D
+    return Math.min(W, H) * baseFrac;
+  }
+
+  // Arah pertumbuhan lapisan sempadan plat: ikut apungan jika Semulajadi Dominan (Ri > 10)
+  isPlateGrowthUp(params, res) {
+    if (res.Ri > 10 && Math.abs(res.dT) >= 0.1) {
+      return res.dT >= 0;
+    }
+    return params.flowDir === 'up';
+  }
+
   spawnParticle(geom) {
     let x = Math.random(), y = Math.random();
     if (geom === 'plate') x = 0.27 + Math.random() * 0.65;
@@ -99,13 +126,10 @@ export class MixedConvectionSim {
     }
   }
 
-  // Profil halaju bersih pada plat menegak: gabungan paksaan + apungan
   plateVelocityProfile(eta, params, res) {
     const forcedDir = params.flowDir === 'up' ? 1 : -1;
     const buoyDir = res.dT >= 0 ? 1 : -1;
-    // Profil paksaan Blasius ringkas: u_F / V_inf ~ sin(pi/2 * eta)
     const uForced = forcedDir * params.velocity * Math.sin(Math.min(1, eta) * Math.PI * 0.5);
-    // Profil apungan: u_N ~ eta * (1 - eta)^2
     const uNatural = buoyDir * res.uBuoy * ((eta * Math.pow(1 - eta, 2)) / 0.148) * 1.45;
     return uForced + uNatural;
   }
@@ -116,21 +140,23 @@ export class MixedConvectionSim {
     const isZero = Math.abs(results.dT) < 0.1;
 
     if (params.geometry === 'plate') {
-      const px = 0.25;
-      if (nx < px - 0.015) return { temp: params.Tinf, vel: 0, zone: 'Zon Penebat (Belakang Plat)' };
-      if (nx >= px - 0.015 && nx <= px + 0.008 && ny >= 0.14 && ny <= 0.86) {
+      const b = this.getPlateBounds(W, H, params.size);
+      if (nx < b.pxNorm - 0.015) return { temp: params.Tinf, vel: 0, zone: 'Zon Penebat (Belakang Plat)' };
+      if (nx >= b.pxNorm - 0.015 && nx <= b.pxNorm + 0.008 && ny >= b.y1Norm && ny <= b.y2Norm) {
         return { temp: params.Ts, vel: 0, zone: 'Permukaan Plat (u = 0)' };
       }
-      const dist = nx - 0.255;
-      const inY = ny >= 0.14 && ny <= 0.86;
-      const netUp = params.flowDir === 'up';
-      const progress = netUp ? (0.86 - ny) / 0.72 : (ny - 0.14) / 0.72;
-      const maxBL = results.hasReversal ? 0.23 : 0.18;
+      const dist = nx - (b.pxNorm + 0.005);
+      const inY = ny >= b.y1Norm && ny <= b.y2Norm;
+      const growthUp = this.isPlateGrowthUp(params, results);
+      const progress = growthUp
+        ? (b.y2Norm - ny) / (b.y2Norm - b.y1Norm)
+        : (ny - b.y1Norm) / (b.y2Norm - b.y1Norm);
+      const maxBL = getDynamicMaxBL(results);
       const blW = getPlateBLFrac(progress, maxBL);
 
       if (inY && dist > 0 && dist < blW) {
         const eta = dist / Math.max(0.005, blW);
-        const etaT = Math.min(1, eta / Math.max(0.18, results.blRatio));
+        const etaT = Math.min(1, eta / Math.max(0.14, results.blRatio));
         const tempFrac = isZero ? 0 : Math.pow(1 - etaT, 2);
         const uNet = this.plateVelocityProfile(eta, params, results);
         const forcedDir = params.flowDir === 'up' ? 1 : -1;
@@ -143,33 +169,36 @@ export class MixedConvectionSim {
       }
       return { temp: params.Tinf, vel: params.velocity, zone: 'Aliran Bebas Paksaan (V∞)' };
     } else {
-      // Silinder & Sfera (aliran melintang dari kiri ke kanan)
-      const cx = 0.42, cy = 0.52;
-      const aspect = W / H;
-      const dx = (nx - cx) * aspect, dy = ny - cy;
-      const rNorm = (params.geometry === 'sphere' ? 0.115 : 0.10) * Math.min(1, aspect);
+      const cx = W * 0.42, cy = H * 0.52;
+      const r = this.getBodyRadius(W, H, params.size, params.geometry === 'sphere');
+      const dx = mx - cx, dy = my - cy;
       const dist = Math.hypot(dx, dy);
-      if (dist <= rNorm) {
+
+      if (dist <= r) {
         return { temp: params.Ts, vel: 0, zone: params.geometry === 'sphere' ? 'Pepejal Sfera (T_s)' : 'Pepejal Silinder (T_s)' };
       }
 
-      // Lencongan kepulan di belakang objek mengikut Ri
-      const deflectSlope = isZero ? 0 : (results.dT > 0 ? -1 : 1) * Math.min(0.85, Math.pow(results.Ri, 0.35) * 0.42);
-      if (nx > cx) {
-        const wakeY = cy + (nx - cx) * deflectSlope;
-        const distWake = Math.abs(ny - wakeY);
-        const wakeHalf = 0.10 + (nx - cx) * 0.18;
-        if (distWake < wakeHalf && !isZero) {
-          const f = Math.exp(-3 * Math.pow(distWake / wakeHalf, 2));
+      // Vektor arah kepulan sebenar: (cos α, -sin α) untuk panas, (cos α, +sin α) untuk sejuk
+      const alpha = results.plumeAngleRad;
+      const dirY = results.dT >= 0 ? -1 : 1;
+      const ux = Math.cos(alpha), uy = dirY * Math.sin(alpha);
+      const proj = dx * ux + dy * uy;         // Jarak sepanjang paksi kepulan
+      const perp = Math.abs(-dx * uy + dy * ux); // Jarak serenjang dari paksi kepulan
+
+      if (proj > 0 && !isZero) {
+        const wakeHalf = r * 0.9 + proj * 0.24 * Math.max(0.4, results.blRatio);
+        if (perp < wakeHalf) {
+          const f = Math.exp(-3 * Math.pow(perp / wakeHalf, 2)) * Math.max(0.2, 1 - proj / (W * 0.75));
           return {
-            temp: params.Tinf + f * 0.72 * (params.Ts - params.Tinf),
+            temp: params.Tinf + f * 0.8 * (params.Ts - params.Tinf),
             vel: Math.hypot(params.velocity * 0.85, results.uBuoy * f),
-            zone: 'Kepulan Terma Terlencong (Wake)'
+            zone: `Kepulan Terlencong (α ≈ ${Math.round(alpha * 180 / Math.PI)}°)`
           };
         }
       }
-      if (dist < rNorm + 0.08 && !isZero) {
-        const f = Math.pow(1 - (dist - rNorm) / 0.08, 2);
+      const thermalRim = r * 0.65 * Math.max(0.3, results.blRatio);
+      if (dist < r + thermalRim && !isZero) {
+        const f = Math.pow(1 - (dist - r) / thermalRim, 2);
         return {
           temp: params.Tinf + f * (params.Ts - params.Tinf),
           vel: params.velocity * (0.4 + 0.6 * (1 - f)),
@@ -187,7 +216,6 @@ export class MixedConvectionSim {
 
     const W = canvas.width, H = canvas.height;
 
-    // 1. Latar Belakang Cerah Dinamik ikut T_inf
     ctx.fillStyle = ambientBgColor(params.Tinf);
     ctx.fillRect(0, 0, W, H);
 
@@ -203,36 +231,36 @@ export class MixedConvectionSim {
     const isZero = Math.abs(results.dT) < 0.1;
     const surfRGB = tempToRGB(params.Ts);
     const surfColor = `rgb(${surfRGB.r}, ${surfRGB.g}, ${surfRGB.b})`;
-    const glowColor = `rgba(${surfRGB.r}, ${surfRGB.g}, ${surfRGB.b}, ${isZero ? 0 : 0.28})`;
+    const glowColor = `rgba(${surfRGB.r}, ${surfRGB.g}, ${surfRGB.b}, ${isZero ? 0 : 0.30})`;
     const glowZero = `rgba(${surfRGB.r}, ${surfRGB.g}, ${surfRGB.b}, 0)`;
 
-    // 2. Lukis Geometri, Kontur Haba & Lapisan Sempadan
+    // 2. Lukis Geometri Berskala, Kontur Haba (Pr^-1/3) & Lapisan Sempadan (Re^-1/2)
     ctx.save();
     if (params.geometry === 'plate') {
-      const px = W * 0.25, py1 = H * 0.14, py2 = H * 0.86;
-      const netUp = params.flowDir === 'up';
-      const startY = netUp ? py2 : py1;
-      const endY = netUp ? py1 : py2;
-      const maxBL = W * (results.hasReversal ? 0.23 : 0.18);
+      const b = this.getPlateBounds(W, H, params.size);
+      const growthUp = this.isPlateGrowthUp(params, results);
+      const startY = growthUp ? b.py2 : b.py1;
+      const endY = growthUp ? b.py1 : b.py2;
+      const maxBL = W * getDynamicMaxBL(results);
+      // Kontur haba diskalakan mengikut δ_t / δ = Pr^(-1/3)
+      const maxThermalBL = maxBL * Math.max(0.22, results.blRatio);
 
-      // Penebat di belakang plat
       ctx.fillStyle = 'rgba(203, 213, 225, 0.45)';
-      ctx.fillRect(0, 0, px - 10, H);
+      ctx.fillRect(0, 0, b.px - 10, H);
 
-      // Kontur haba melengkung
       if (!isZero) {
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(px + 4, startY);
+        ctx.moveTo(b.px + 4, startY);
         for (let i = 0; i <= 50; i++) {
           const p = i / 50;
           const y = startY + p * (endY - startY);
-          const x = px + 4 + getPlateBLFrac(p, maxBL) * 1.12;
+          const x = b.px + 4 + getPlateBLFrac(p, maxThermalBL) * 1.15;
           ctx.lineTo(x, y);
         }
-        ctx.lineTo(px + 4, endY);
+        ctx.lineTo(b.px + 4, endY);
         ctx.closePath();
-        const grad = ctx.createLinearGradient(px + 4, 0, px + 4 + maxBL * 1.12, 0);
+        const grad = ctx.createLinearGradient(b.px + 4, 0, b.px + 4 + maxThermalBL * 1.15, 0);
         grad.addColorStop(0, glowColor);
         grad.addColorStop(1, glowZero);
         ctx.fillStyle = grad;
@@ -247,48 +275,52 @@ export class MixedConvectionSim {
         for (let i = 0; i <= 60; i++) {
           const p = i / 60;
           const y = startY + p * (endY - startY);
-          const x = px + 4 + getPlateBLFrac(p, maxBL);
+          const x = b.px + 4 + getPlateBLFrac(p, maxBL);
           if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
         ctx.stroke(); ctx.setLineDash([]);
 
         const midBL = getPlateBLFrac(0.5, maxBL);
-        this.drawSectionLine(px + 4, H * 0.50, px + 4 + midBL, H * 0.50, 'A', "A'");
+        this.drawSectionLine(b.px + 4, H * 0.50, b.px + 4 + midBL, H * 0.50, 'A', "A'");
       }
 
       ctx.fillStyle = surfColor;
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)'; ctx.lineWidth = 1.5;
-      ctx.fillRect(px - 10, py1, 14, py2 - py1);
-      ctx.strokeRect(px - 10, py1, 14, py2 - py1);
+      ctx.fillRect(b.px - 10, b.py1, 14, b.py2 - b.py1);
+      ctx.strokeRect(b.px - 10, b.py1, 14, b.py2 - b.py1);
     } else {
-      // Silinder Mendatar atau Sfera (Aliran Melintang Kiri -> Kanan)
       const cx = W * 0.42, cy = H * 0.52;
-      const r = Math.min(W, H) * (params.geometry === 'sphere' ? 0.115 : 0.10);
-      const deflectSlope = isZero ? 0 : (isHot ? -1 : 1) * Math.min(0.85, Math.pow(results.Ri, 0.35) * 0.42);
+      const r = this.getBodyRadius(W, H, params.size, params.geometry === 'sphere');
+      const alpha = results.plumeAngleRad;
+      const dirY = isHot ? -1 : 1;
+      const ux = Math.cos(alpha), uy = dirY * Math.sin(alpha);
+      // Vektor serenjang kepulan
+      const pxv = -uy, pyv = ux;
 
-      // Kontur kepulan terlencong di belakang objek
+      // Kontur kepulan terlencong penuh (0° hingga 88°)
       if (!isZero) {
-        const wakeLen = W * 0.42;
-        const endX = cx + wakeLen;
-        const endY = cy + wakeLen * deflectSlope;
+        const wakeLen = Math.min(W, H) * 0.62;
+        const endX = cx + ux * wakeLen;
+        const endY = cy + uy * wakeLen;
+        const spread = r * (1.5 + 0.9 * Math.max(0.35, results.blRatio));
+
         const grad = ctx.createLinearGradient(cx, cy, endX, endY);
         grad.addColorStop(0, glowColor);
         grad.addColorStop(1, glowZero);
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.moveTo(cx, cy - r * 1.1);
-        ctx.lineTo(endX, endY - r * 2.1);
-        ctx.lineTo(endX, endY + r * 2.1);
-        ctx.lineTo(cx, cy + r * 1.1);
+        ctx.moveTo(cx + pxv * r * 0.95, cy + pyv * r * 0.95);
+        ctx.lineTo(endX + pxv * spread, endY + pyv * spread);
+        ctx.lineTo(endX - pxv * spread, endY - pyv * spread);
+        ctx.lineTo(cx - pxv * r * 0.95, cy - pyv * r * 0.95);
         ctx.closePath();
         ctx.fill();
       }
 
       if (options.showBL) {
-        this.drawSectionLine(cx, cy - r, cx, cy - r - H * 0.16, 'A', "A'");
+        this.drawSectionLine(cx, cy - r, cx, cy - r - H * 0.15, 'A', "A'");
       }
 
-      // Lukis Silinder (2D keratan dengan kilauan) atau Sfera (3D radial highlight)
       if (params.geometry === 'sphere') {
         const sGrad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.12, cx, cy, r);
         sGrad.addColorStop(0, '#ffffff');
@@ -301,90 +333,108 @@ export class MixedConvectionSim {
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.38)'; ctx.lineWidth = 2; ctx.stroke();
 
-      // Label geometri di tengah objek
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(params.geometry === 'sphere' ? 'SFERA' : 'PAIP', cx, cy - 6);
+      ctx.font = 'bold 9.5px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(params.geometry === 'sphere' ? 'SFERA' : 'PAIP', cx, cy - 5);
       ctx.fillText(`D=${params.size.toFixed(2)}m`, cx, cy + 7);
     }
     ctx.restore();
 
-    // 3. Kemas Kini & Lukis Zarah dengan Ekor Halaju Terhad
-    const deflectSlope = isZero ? 0 : (isHot ? -1 : 1) * Math.min(0.85, Math.pow(results.Ri, 0.35) * 0.42);
+    // 3. Kemas Kini & Lukis Zarah
+    const alpha = results.plumeAngleRad;
+    const dirY = isHot ? -1 : 1;
+    const ux = Math.cos(alpha), uy = dirY * Math.sin(alpha);
+
     for (const p of this.particles) {
       if (!options.isPaused) {
         let vx = 0, vy = 0;
 
         if (params.geometry === 'plate') {
-          const dist = p.x - 0.255;
-          const inY = p.y >= 0.14 && p.y <= 0.86;
-          const netUp = params.flowDir === 'up';
-          const progress = netUp ? (0.86 - p.y) / 0.72 : (p.y - 0.14) / 0.72;
-          const maxBL = results.hasReversal ? 0.23 : 0.18;
+          const b = this.getPlateBounds(W, H, params.size);
+          const dist = p.x - (b.pxNorm + 0.005);
+          const inY = p.y >= b.y1Norm && p.y <= b.y2Norm;
+          const growthUp = this.isPlateGrowthUp(params, results);
+          const progress = growthUp
+            ? (b.y2Norm - p.y) / (b.y2Norm - b.y1Norm)
+            : (p.y - b.y1Norm) / (b.y2Norm - b.y1Norm);
+          const maxBL = getDynamicMaxBL(results);
           const blW = getPlateBLFrac(progress, maxBL);
 
           if (inY && dist > 0 && dist < blW) {
             const eta = dist / Math.max(0.005, blW);
             const uNet = this.plateVelocityProfile(eta, params, results);
-            // Skala halaju ke koordinat kanvas (positif = naik = -y)
-            const vScaled = Math.max(-0.009, Math.min(0.009, uNet * 0.0042));
-            vy = -vScaled;
+            vy = -Math.max(-0.009, Math.min(0.009, uNet * 0.0042));
             vx = (results.hasReversal && Math.abs(uNet) < 0.08) ? Math.sin(this.time * 5 + p.y * 25) * 0.0014 : -0.0002;
-            p.tempFrac += (Math.pow(1 - eta, 1.5) - p.tempFrac) * 0.14;
+            const etaT = Math.min(1, eta / Math.max(0.14, results.blRatio));
+            p.tempFrac += (Math.pow(1 - etaT, 1.8) - p.tempFrac) * 0.14;
           } else {
             const forcedDir = params.flowDir === 'up' ? -1 : 1;
-            vy = forcedDir * Math.min(0.0085, 0.0008 + params.velocity * 0.0038);
+            vy = forcedDir * Math.min(0.0085, 0.0006 + params.velocity * 0.0038);
             vx = 0;
             p.tempFrac *= 0.94;
           }
-          if (p.x < 0.26) p.x = 0.262;
+          if (p.x < b.pxNorm + 0.01) p.x = b.pxNorm + 0.012;
         } else {
-          // Silinder & Sfera: aliran melintang (kiri -> kanan) + lencongan apungan
-          const cx = 0.42, cy = 0.52;
-          const aspect = W / H;
-          const dx = (p.x - cx) * aspect, dy = p.y - cy;
-          const rNorm = (params.geometry === 'sphere' ? 0.115 : 0.10) * Math.min(1, aspect);
+          const cx = W * 0.42, cy = H * 0.52;
+          const r = this.getBodyRadius(W, H, params.size, params.geometry === 'sphere');
+          const px = p.x * W, py = p.y * H;
+          const dx = px - cx, dy = py - cy;
           const dist = Math.hypot(dx, dy);
 
-          const baseVx = Math.min(0.0085, 0.0007 + params.velocity * 0.0036);
-          vx = baseVx;
-          vy = 0;
+          // Kelajuan asas paksaan & apungan dalam piksel/frame
+          const forcedSpd = Math.min(4.8, 0.15 + params.velocity * 2.1);
+          const buoySpd = isZero ? 0 : Math.min(4.2, results.uBuoy * 3.8);
 
-          if (dist < rNorm + 0.09) {
+          if (dist < r + r * 0.75) {
             p.tempFrac += (1 - p.tempFrac) * 0.16;
           } else {
-            p.tempFrac *= 0.975;
+            p.tempFrac *= 0.98;
           }
 
-          // Lencongan apungan dalam kepulan belakang objek
-          if (p.x > cx && !isZero) {
-            vy = baseVx * deflectSlope * (0.25 + p.tempFrac * 1.1);
-            if (results.Re > 2000 && p.tempFrac > 0.2) {
-              vy += Math.sin(this.time * 5 + p.x * 24) * 0.0012;
-            }
+          // Vektor halaju bersih zarah: aliran mendatar paksaan + daya apungan menegak (berkadar suhu zarah)
+          let vpx = forcedSpd;
+          let vpy = dirY * buoySpd * (0.15 + p.tempFrac * 1.15);
+
+          // Jika berada di belakang kepulan, selaraskan arah zarah panas dengan vektor (ux, uy)
+          const proj = dx * ux + dy * uy;
+          if (proj > 0 && p.tempFrac > 0.12 && !isZero) {
+            const totalSpd = Math.hypot(forcedSpd, buoySpd * p.tempFrac);
+            vpx = ux * totalSpd;
+            vpy = uy * totalSpd;
+            if (results.Re > 2000) vpy += Math.sin(this.time * 5 + proj * 0.06) * 0.5;
           }
 
-          // Halangan pepejal (gelongsor mengelilingi bulatan)
-          const minR = rNorm + 0.016;
-          if (dist < minR && dist > 0.0001) {
+          vx = vpx / W;
+          vy = vpy / H;
+
+          // Halangan pepejal
+          const minR = r + 5;
+          if (dist < minR && dist > 0.1) {
             const nx = dx / dist, ny = dy / dist;
-            p.x = cx + (nx * minR) / aspect;
-            p.y = cy + ny * minR;
-            vy += (dy >= 0 ? 1 : -1) * baseVx * 0.85;
+            p.x = (cx + nx * minR) / W;
+            p.y = (cy + ny * minR) / H;
+            // Gelongsor tangen
+            vy += (dy >= 0 ? 1 : -1) * (forcedSpd * 0.7) / H;
           }
         }
 
         p.vx = vx; p.vy = vy;
         p.x += vx; p.y += vy;
 
-        // Kitar semula zarah
         if (p.y < 0.02 || p.y > 0.98 || p.x < 0.02 || p.x > 0.93) {
           if (params.geometry === 'plate') {
             p.x = 0.265 + Math.random() * 0.64;
-            p.y = params.flowDir === 'up' ? (0.88 + Math.random() * 0.09) : (0.03 + Math.random() * 0.09);
+            const growthUp = this.isPlateGrowthUp(params, results);
+            p.y = growthUp ? (0.88 + Math.random() * 0.09) : (0.03 + Math.random() * 0.09);
           } else {
-            p.x = 0.03 + Math.random() * 0.08;
-            p.y = 0.08 + Math.random() * 0.84;
+            // Jika Semulajadi Dominan (Ri > 10), jana sebahagian zarah dari bawah/atas objek
+            if (results.Ri > 10 && Math.random() < 0.65) {
+              p.x = 0.18 + Math.random() * 0.48;
+              p.y = isHot ? (0.86 + Math.random() * 0.10) : (0.04 + Math.random() * 0.10);
+            } else {
+              p.x = 0.03 + Math.random() * 0.08;
+              p.y = 0.08 + Math.random() * 0.84;
+            }
           }
           p.tempFrac = 0; p.vx = 0; p.vy = 0;
         }
@@ -434,7 +484,7 @@ export class MixedConvectionSim {
     ctx.moveTo(mx, my - 10); ctx.lineTo(mx, my + 10);
     ctx.stroke();
 
-    const boxW = 178, boxH = 52;
+    const boxW = 186, boxH = 52;
     const bx = mx + 14 + boxW > W - 40 ? mx - boxW - 14 : mx + 14;
     const by = my - boxH - 10 < 8 ? my + 14 : my - boxH - 10;
 
@@ -491,7 +541,6 @@ export class MixedConvectionSim {
     ctx.font = 'bold 9px Inter, sans-serif'; ctx.fillStyle = '#475569'; ctx.textAlign = 'left';
     ctx.fillText('VEKTOR ALIRAN & DAYA', bx + 8, by + 13);
 
-    // 1. V_inf (Paksaan)
     if (params.geometry === 'plate') {
       if (params.flowDir === 'up') this.drawMiniArrow(bx + 18, by + 46, bx + 18, by + 22, '#4f46e5');
       else this.drawMiniArrow(bx + 18, by + 22, bx + 18, by + 46, '#4f46e5');
@@ -501,7 +550,6 @@ export class MixedConvectionSim {
     ctx.fillStyle = '#4f46e5'; ctx.font = 'bold 9.5px monospace';
     ctx.fillText('V∞', bx + 34, by + 38);
 
-    // 2. F_b (Apungan)
     if (isZero) {
       ctx.fillStyle = '#94a3b8'; ctx.fillText('Fb=0', bx + 64, by + 38);
     } else if (isHot) {
@@ -512,7 +560,6 @@ export class MixedConvectionSim {
       ctx.fillStyle = '#2563eb'; ctx.fillText('Fb', bx + 78, by + 38);
     }
 
-    // 3. Graviti g
     this.drawMiniArrow(bx + 114, by + 22, bx + 114, by + 46, '#475569');
     ctx.fillStyle = '#334155'; ctx.fillText('g', bx + 122, by + 38);
     ctx.restore();
@@ -531,9 +578,10 @@ export class MixedConvectionSim {
   }
 
   drawFloatingCards(W, H, params, res, isHot, isZero, quizMode) {
-    const accent = res.hasReversal ? '#e11d48' : (res.regimeLevel === 'mixed' ? '#7c3aed' : (res.regimeLevel === 'forced' ? '#0284c7' : '#d97706'));
+    const accent = res.hasReversal || res.isBoilingWarning ? '#e11d48' : (res.regimeLevel === 'mixed' ? '#7c3aed' : (res.regimeLevel === 'forced' ? '#0284c7' : '#d97706'));
     const riStr = quizMode ? 'Ri = ???' : `Ri = ${res.Ri.toFixed(2)} | Nu = ${res.Nu_mixed.toFixed(1)}`;
     const hStr = quizMode ? 'h̄ = ??? | q" = ???' : `h̄ = ${res.h.toFixed(1)} W/m²K | q" = ${Math.abs(res.qFlux).toFixed(0)} W/m²`;
+    const deg = Math.round((res.plumeAngleRad * 180) / Math.PI);
 
     if (params.geometry === 'plate') {
       this.drawCard(
@@ -547,23 +595,27 @@ export class MixedConvectionSim {
         W * 0.66, H * 0.82, W * 0.28, H * 0.66,
         'PRESTASI PEMINDAHAN HABA',
         hStr,
-        `V∞ = ${params.velocity.toFixed(2)} m/s (${params.flowDir === 'up' ? 'Naik' : 'Turun'})`,
+        `L = ${params.size.toFixed(2)} m | V∞ = ${params.velocity.toFixed(2)} m/s`,
         '#d97706'
       );
     } else {
-      const targetY = H * (0.52 + (isZero ? 0 : (isHot ? -0.14 : 0.14)));
+      const cx = W * 0.42, cy = H * 0.52;
+      const dirY = isHot ? -1 : 1;
+      const tx = cx + Math.cos(res.plumeAngleRad) * (W * 0.16);
+      const ty = cy + dirY * Math.sin(res.plumeAngleRad) * (H * 0.18);
+
       this.drawCard(
-        W * 0.70, H * 0.16, W * 0.62, targetY,
-        'KEPULAN TERLENCONG (TRANSVERSE)',
+        W * 0.72, H * 0.16, tx, ty,
+        `KEPULAN TERLENCONG (α ≈ ${deg}°)`,
         riStr,
-        isZero ? 'Aliran simetri (ΔT = 0)' : (isHot ? 'Kepulan panas melencong ke atas' : 'Kepulan sejuk melencong ke bawah'),
+        isZero ? 'Aliran simetri mendatar (ΔT = 0)' : (deg > 70 ? 'Apungan dominan: kepulan naik hampir tegak' : (deg < 15 ? 'Paksaan dominan: kepulan hampir mendatar' : 'Sudut hasil tambah vektor V∞ + F_b')),
         accent
       );
       this.drawCard(
-        W * 0.26, H * 0.84, W * 0.40, H * 0.60,
+        W * 0.25, H * 0.84, cx, cy + this.getBodyRadius(W, H, params.size, params.geometry === 'sphere'),
         params.geometry === 'sphere' ? 'SFERA ALIRAN MELINTANG' : 'SILINDER ALIRAN MELINTANG',
         hStr,
-        'Korelasi gabungan kuasa tiga (n = 3)',
+        `D = ${params.size.toFixed(2)} m | V∞ = ${params.velocity.toFixed(2)} m/s`,
         '#d97706'
       );
     }
@@ -571,7 +623,7 @@ export class MixedConvectionSim {
 
   drawCard(cx, cy, tx, ty, title, metric, subtitle, accentColor) {
     const { ctx, canvas } = this;
-    const cardW = 220, cardH = 56;
+    const cardW = 224, cardH = 56;
     const x = Math.max(12, Math.min(canvas.width - cardW - 46, cx - cardW / 2));
     const y = Math.max(12, Math.min(canvas.height - cardH - 12, cy - cardH / 2));
 

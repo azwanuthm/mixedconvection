@@ -24,9 +24,12 @@ function getFluidProps(fluid, Tf_C) {
     const beta = (0.15 + 0.0065 * Math.min(t, 95)) * 1e-3;
     return { nu: Math.max(0.29e-6, nu), k, Pr, beta, name: 'Air', isGas: false };
   }
-  const nu = Math.max(15e-6, (450 - 3.2 * Math.min(t, 120)) * 1e-6);
-  const k = 0.145 - 0.0001 * t;
-  const Pr = Math.max(150, 4500 - 35 * Math.min(t, 120));
+  // Minyak Enjin: model kelikatan eksponen (Arrhenius ringkas)
+  // Pada 20°C: nu ~ 9.0e-4 m²/s (Pr ~ 10400); pada 80°C: nu ~ 3.7e-5 m²/s (Pr ~ 490); pada 120°C: nu ~ 1.2e-5 m²/s (Pr ~ 170)
+  const nu = 2.6e-3 * Math.exp(-0.048 * t) + 5.5e-6;
+  const k = Math.max(0.130, 0.145 - 0.0001 * t);
+  const alpha = 8.4e-8; // Penyebaran terma minyak enjin ~ 8.4e-8 m²/s
+  const Pr = nu / alpha;
   const beta = 0.70e-3;
   return { nu, k, Pr, beta, name: 'Minyak Enjin', isGas: false };
 }
@@ -36,7 +39,7 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
   const absDT = Math.abs(dT);
   const Tf = (Ts + Tinf) / 2;
   const props = getFluidProps(fluid, Tf);
-  const blRatio = Math.max(0.18, Math.min(1.12, Math.pow(props.Pr, -1 / 3)));
+  const blRatio = Math.max(0.14, Math.min(1.12, Math.pow(props.Pr, -1 / 3)));
 
   const Re = (velocity * size) / props.nu;
   const Gr = (G * props.beta * absDT * Math.pow(size, 3)) / Math.pow(props.nu, 2);
@@ -63,7 +66,6 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
     regimeLevel = 'natural';
   }
 
-  // Korelasi Nu_F (Paksaan) & Nu_N (Semulajadi)
   let Nu_F = 0, Nu_N = 0;
   let forcedFormulaName = '', forcedFormulaText = '', forcedRegime = '';
   let naturalFormulaName = '', naturalFormulaText = '', naturalRegime = '';
@@ -94,7 +96,6 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
       naturalRegime = Ra >= 1e9 ? 'Turbulen (Ra ≥ 10⁹)' : 'Laminar (Ra < 10⁹)';
     }
   } else if (geometry === 'cylinder') {
-    // Churchill & Bernstein (Cross-flow silinder)
     const denom = Math.pow(1 + Math.pow(0.4 / props.Pr, 2 / 3), 0.25);
     const factor = Math.pow(1 + Math.pow(Re / 282000, 5 / 8), 4 / 5);
     Nu_F = 0.3 + (0.62 * Math.pow(Re, 0.5) * Math.pow(props.Pr, 1 / 3) / denom) * factor;
@@ -115,7 +116,6 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
       naturalRegime = Ra >= 1e9 ? 'Turbulen (Ra ≥ 10⁹)' : 'Laminar (Ra < 10⁹)';
     }
   } else {
-    // Sfera: Whitaker (Paksaan) & Churchill (Semulajadi)
     Nu_F = 2 + (0.4 * Math.pow(Re, 0.5) + 0.06 * Math.pow(Re, 2 / 3)) * Math.pow(props.Pr, 0.4);
     forcedFormulaName = 'Whitaker (Sfera)';
     forcedFormulaText = 'Nu_F = 2 + (0.4·Re^0.5 + 0.06·Re^(2/3))·Pr^0.4';
@@ -134,10 +134,13 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
     }
   }
 
-  // Gabungan kuasa tiga (n = 3)
+  // Gabungan kuasa tiga (n = 3) dengan had lantai fizikal bagi mod Opposing (Nu_F ≈ Nu_N)
   const n = 3;
   const Nu_assist = Math.pow(Math.pow(Nu_F, n) + Math.pow(Nu_N, n), 1 / n);
-  const Nu_oppose = Math.pow(Math.abs(Math.pow(Nu_F, n) - Math.pow(Nu_N, n)), 1 / n);
+  const Nu_oppose_raw = Math.pow(Math.abs(Math.pow(Nu_F, n) - Math.pow(Nu_N, n)), 1 / n);
+  const opposeFloor = 0.25 * Math.max(Nu_F, Nu_N);
+  const isNearStagnation = flowMode === 'Opposing' && absDT >= 0.1 && Nu_oppose_raw < opposeFloor;
+  const Nu_oppose = Math.max(Nu_oppose_raw, opposeFloor);
   const Nu_mixed = (flowMode === 'Opposing') ? Nu_oppose : Nu_assist;
 
   const h = (Nu_mixed * props.k) / size;
@@ -150,16 +153,29 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
     : (geometry === 'cylinder' ? Math.PI * size : size);
   const Q_total = qFlux * area;
 
-  // Anggaran halaju ciri apungan u_buoy untuk visualisasi nisbah aliran balik / overshoot
   const uBuoy = absDT < 0.1 ? 0 : 0.26 * Math.sqrt(G * props.beta * absDT * size) / (0.65 + 0.35 * Math.pow(props.Pr, 0.25));
   const hasReversal = geometry === 'plate' && flowMode === 'Opposing' && Ri >= 0.45 && absDT >= 0.1;
 
-  // Diagnosis Fizikal
+  // Sudut kepulan fizikal bagi aliran melintang (radian): tan(alpha) ~ 0.65 * sqrt(Ri)
+  // Ri < 0.01 -> ~0°; Ri = 1 -> ~33°; Ri = 10 -> ~64°; Ri > 100 -> ~85°-88°
+  const plumeAngleRad = absDT < 0.1 ? 0 : Math.min(Math.PI * 0.485, Math.atan(0.65 * Math.sqrt(Ri)));
+  const isBoilingWarning = fluid === 'water' && (Ts > 100 || Tinf > 100);
+
   let diagnosis = { level: 'good', text: '' };
-  if (absDT < 0.1) {
+  if (isBoilingWarning) {
+    diagnosis = {
+      level: 'warn',
+      text: `Amaran Fasa Air (> 100°C)! Pada tekanan 1 atm, air mula mendidih melebihi 100°C (bertukar kepada pemindahan haba pendidihan / 2-fasa). Korelasi olakan satu fasa di sini hanya sah jika air bertekanan tinggi.`
+    };
+  } else if (absDT < 0.1) {
     diagnosis = {
       level: 'neutral',
       text: 'ΔT = 0°C. Tiada daya apungan terhasil; aliran beroperasi sebagai aliran paksaan isoterma tulen.'
+    };
+  } else if (isNearStagnation) {
+    diagnosis = {
+      level: 'warn',
+      text: `Titik Genangan Kritikal (Nu_F ≈ Nu_N)! Dalam mod Opposing, formula 1D |Nu_F³ − Nu_N³|^(1/3) menghampiri sifar. Nilai had lantai fizikal (25% daripada Nu dominan) digunakan kerana konduksi & pusaran 3D masih memindahkan haba.`
     };
   } else if (hasReversal) {
     diagnosis = {
@@ -187,7 +203,8 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
     Tf, props, dT, absDT, Re, Gr, Ra, Ri,
     flowMode, buoyancyUp, regime, regimeLevel,
     Nu_F, Nu_N, Nu_mixed, Nu_assist, Nu_oppose,
-    h, h_F, h_N, qFlux, Q_total, area, uBuoy, blRatio, hasReversal,
+    h, h_F, h_N, qFlux, Q_total, area, uBuoy, blRatio,
+    hasReversal, isNearStagnation, isBoilingWarning, plumeAngleRad,
     forcedFormulaName, forcedFormulaText, forcedRegime,
     naturalFormulaName, naturalFormulaText, naturalRegime,
     diagnosis
