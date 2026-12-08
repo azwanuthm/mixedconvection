@@ -155,6 +155,7 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
 
   const uBuoy = absDT < 0.1 ? 0 : 0.26 * Math.sqrt(G * props.beta * absDT * size) / (0.65 + 0.35 * Math.pow(props.Pr, 0.25));
   const hasReversal = geometry === 'plate' && flowMode === 'Opposing' && Ri >= 0.45 && absDT >= 0.1;
+  const isMixedReversal = hasReversal && Ri <= 10;
 
   // Sudut kepulan fizikal bagi aliran melintang (radian): tan(alpha) ~ 0.65 * sqrt(Ri)
   // Ri < 0.01 -> ~0°; Ri = 1 -> ~33°; Ri = 10 -> ~64°; Ri > 100 -> ~85°-88°
@@ -177,25 +178,27 @@ export function calculateMixedConvection({ geometry, fluid, Ts, Tinf, velocity, 
       level: 'warn',
       text: `Titik Genangan Kritikal (Nu_F ≈ Nu_N)! Dalam mod Opposing, formula 1D |Nu_F³ − Nu_N³|^(1/3) menghampiri sifar. Nilai had lantai fizikal (25% daripada Nu dominan) digunakan kerana konduksi & pusaran 3D masih memindahkan haba.`
     };
-  } else if (hasReversal) {
+  } else if (isMixedReversal) {
     diagnosis = {
       level: 'warn',
       text: `Risiko Aliran Balik (Flow Reversal)! Dalam mod Opposing pada Ri = ${Ri.toFixed(2)}, daya apungan di dinding melawan V∞ sehingga menebalkan lapisan sempadan dan menurunkan h̄ kepada ${h.toFixed(1)} W/m²K.`
+    };
+  } else if (regimeLevel === 'natural') {
+    diagnosis = {
+      level: 'natural',
+      text: flowMode === 'Opposing'
+        ? `Semulajadi Dominan (Ri = ${Ri.toFixed(1)} > 10). Daya apungan jauh mengatasi aliran paksaan menentang yang sangat lemah — lapisan sempadan bergerak sepenuhnya mengikut arah apungan (berlawanan dengan V∞).`
+        : `Semulajadi Dominan (Ri = ${Ri.toFixed(1)} > 10). Halaju luar terlalu perlahan; pemindahan haba dikawal hampir sepenuhnya oleh daya apungan terma.`
     };
   } else if (regimeLevel === 'mixed') {
     diagnosis = {
       level: 'mixed',
       text: `Zon Olakan Campuran Aktif (0.1 ≤ Ri ≤ 10). Kedua-dua paksaan (Nu_F=${Nu_F.toFixed(1)}) dan apungan (Nu_N=${Nu_N.toFixed(1)}) signifikan — mod ${flowMode} ${flowMode === 'Opposing' ? 'mengurangkan' : 'meningkatkan'} kadar haba.`
     };
-  } else if (regimeLevel === 'forced') {
+  } else {
     diagnosis = {
       level: 'good',
       text: `Paksaan Dominan (Ri = ${Ri.toFixed(3)} < 0.1). Momentum aliran luar V∞ = ${velocity.toFixed(2)} m/s mengatasi daya apungan; ralat mengabaikan apungan sangat kecil.`
-    };
-  } else {
-    diagnosis = {
-      level: 'natural',
-      text: `Semulajadi Dominan (Ri = ${Ri.toFixed(1)} > 10). Halaju luar terlalu perlahan; pemindahan haba dikawal hampir sepenuhnya oleh daya apungan terma.`
     };
   }
 

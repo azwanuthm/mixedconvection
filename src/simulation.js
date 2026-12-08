@@ -40,7 +40,6 @@ function ambientBgColor(Tinf) {
   return 'rgb(248, 250, 252)';
 }
 
-// Ketebalan lapisan sempadan halaju (δ) mengecil apabila Re meningkat
 function getDynamicMaxBL(res) {
   const reFactor = Math.max(0.08, Math.min(0.24, 0.25 - 0.028 * Math.log10(Math.max(10, res.Re))));
   return res.hasReversal ? Math.min(0.26, reFactor * 1.25) : reFactor;
@@ -56,13 +55,14 @@ export class MixedConvectionSim {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.particles = [];
+    this.particleCount = 340;
     this.params = null;
     this.results = null;
     this.options = { showCallouts: true, showBL: true, isPaused: false, quizMode: false };
     this.time = 0;
     this.pointer = { active: false, x: 0, y: 0 };
 
-    this.initParticles(220);
+    this.initParticles(this.particleCount, 'plate');
     this.resize();
     window.addEventListener('resize', () => this.resize());
 
@@ -85,20 +85,18 @@ export class MixedConvectionSim {
     }
   }
 
-  // Geometri berskala dinamik mengikut gelangsar L / D (0.05 m .. 1.00 m)
   getPlateBounds(W, H, size) {
-    const fracH = 0.34 + ((size - 0.05) / 0.95) * 0.42; // 34% .. 76% tinggi kanvas
+    const fracH = 0.34 + ((size - 0.05) / 0.95) * 0.42;
     const y1 = 0.50 - fracH / 2;
     const y2 = 0.50 + fracH / 2;
     return { pxNorm: 0.25, y1Norm: y1, y2Norm: y2, px: W * 0.25, py1: H * y1, py2: H * y2 };
   }
 
   getBodyRadius(W, H, size, isSphere) {
-    const baseFrac = (isSphere ? 0.068 : 0.060) + ((size - 0.05) / 0.95) * 0.065; // Berkadar dengan D
+    const baseFrac = (isSphere ? 0.068 : 0.060) + ((size - 0.05) / 0.95) * 0.065;
     return Math.min(W, H) * baseFrac;
   }
 
-  // Arah pertumbuhan lapisan sempadan plat: ikut apungan jika Semulajadi Dominan (Ri > 10)
   isPlateGrowthUp(params, res) {
     if (res.Ri > 10 && Math.abs(res.dT) >= 0.1) {
       return res.dT >= 0;
@@ -106,14 +104,26 @@ export class MixedConvectionSim {
     return params.flowDir === 'up';
   }
 
-  spawnParticle(geom) {
-    let x = Math.random(), y = Math.random();
-    if (geom === 'plate') x = 0.27 + Math.random() * 0.65;
-    return { x, y, vx: 0, vy: 0, tempFrac: 0 };
+  spawnParticle(geom, biasToBL = false) {
+    let x = 0.04 + Math.random() * 0.88;
+    let y = 0.04 + Math.random() * 0.92;
+    if (geom === 'plate') {
+      // 38% zarah digalakkan berada berhampiran zon lapisan sempadan supaya profil aliran sentiasa jelas
+      if (biasToBL || Math.random() < 0.38) {
+        x = 0.262 + Math.random() * 0.22;
+      } else {
+        x = 0.265 + Math.random() * 0.65;
+      }
+    }
+    return {
+      x, y, vx: 0, vy: 0, tempFrac: 0,
+      age: Math.floor(Math.random() * 240),
+      maxAge: 220 + Math.floor(Math.random() * 180)
+    };
   }
 
-  initParticles(count) {
-    this.particles = Array.from({ length: count }, () => this.spawnParticle('plate'));
+  initParticles(count, geom) {
+    this.particles = Array.from({ length: count }, (_, i) => this.spawnParticle(geom, i % 3 === 0));
   }
 
   updateState(params, results, options) {
@@ -122,7 +132,7 @@ export class MixedConvectionSim {
     this.results = results;
     this.options = options;
     if (geomChanged) {
-      this.particles = Array.from({ length: 220 }, () => this.spawnParticle(params.geometry));
+      this.initParticles(this.particleCount, params.geometry);
     }
   }
 
@@ -178,12 +188,11 @@ export class MixedConvectionSim {
         return { temp: params.Ts, vel: 0, zone: params.geometry === 'sphere' ? 'Pepejal Sfera (T_s)' : 'Pepejal Silinder (T_s)' };
       }
 
-      // Vektor arah kepulan sebenar: (cos α, -sin α) untuk panas, (cos α, +sin α) untuk sejuk
       const alpha = results.plumeAngleRad;
       const dirY = results.dT >= 0 ? -1 : 1;
       const ux = Math.cos(alpha), uy = dirY * Math.sin(alpha);
-      const proj = dx * ux + dy * uy;         // Jarak sepanjang paksi kepulan
-      const perp = Math.abs(-dx * uy + dy * ux); // Jarak serenjang dari paksi kepulan
+      const proj = dx * ux + dy * uy;
+      const perp = Math.abs(-dx * uy + dy * ux);
 
       if (proj > 0 && !isZero) {
         const wakeHalf = r * 0.9 + proj * 0.24 * Math.max(0.4, results.blRatio);
@@ -234,7 +243,7 @@ export class MixedConvectionSim {
     const glowColor = `rgba(${surfRGB.r}, ${surfRGB.g}, ${surfRGB.b}, ${isZero ? 0 : 0.30})`;
     const glowZero = `rgba(${surfRGB.r}, ${surfRGB.g}, ${surfRGB.b}, 0)`;
 
-    // 2. Lukis Geometri Berskala, Kontur Haba (Pr^-1/3) & Lapisan Sempadan (Re^-1/2)
+    // 2. Lukis Geometri Berskala, Kontur Haba & Lapisan Sempadan
     ctx.save();
     if (params.geometry === 'plate') {
       const b = this.getPlateBounds(W, H, params.size);
@@ -242,7 +251,6 @@ export class MixedConvectionSim {
       const startY = growthUp ? b.py2 : b.py1;
       const endY = growthUp ? b.py1 : b.py2;
       const maxBL = W * getDynamicMaxBL(results);
-      // Kontur haba diskalakan mengikut δ_t / δ = Pr^(-1/3)
       const maxThermalBL = maxBL * Math.max(0.22, results.blRatio);
 
       ctx.fillStyle = 'rgba(203, 213, 225, 0.45)';
@@ -294,10 +302,8 @@ export class MixedConvectionSim {
       const alpha = results.plumeAngleRad;
       const dirY = isHot ? -1 : 1;
       const ux = Math.cos(alpha), uy = dirY * Math.sin(alpha);
-      // Vektor serenjang kepulan
       const pxv = -uy, pyv = ux;
 
-      // Kontur kepulan terlencong penuh (0° hingga 88°)
       if (!isZero) {
         const wakeLen = Math.min(W, H) * 0.62;
         const endX = cx + ux * wakeLen;
@@ -340,37 +346,42 @@ export class MixedConvectionSim {
     }
     ctx.restore();
 
-    // 3. Kemas Kini & Lukis Zarah
+    // 3. Kemas Kini & Lukis Zarah (Bebas Perangkap Pinggir + Kitaran Hayat Sekata)
     const alpha = results.plumeAngleRad;
     const dirY = isHot ? -1 : 1;
     const ux = Math.cos(alpha), uy = dirY * Math.sin(alpha);
+    const plateBounds = params.geometry === 'plate' ? this.getPlateBounds(W, H, params.size) : null;
+    const growthUp = params.geometry === 'plate' ? this.isPlateGrowthUp(params, results) : true;
+    const maxBLPlate = params.geometry === 'plate' ? getDynamicMaxBL(results) : 0.18;
 
     for (const p of this.particles) {
       if (!options.isPaused) {
+        p.age += 1;
         let vx = 0, vy = 0;
 
         if (params.geometry === 'plate') {
-          const b = this.getPlateBounds(W, H, params.size);
+          const b = plateBounds;
           const dist = p.x - (b.pxNorm + 0.005);
           const inY = p.y >= b.y1Norm && p.y <= b.y2Norm;
-          const growthUp = this.isPlateGrowthUp(params, results);
           const progress = growthUp
             ? (b.y2Norm - p.y) / (b.y2Norm - b.y1Norm)
             : (p.y - b.y1Norm) / (b.y2Norm - b.y1Norm);
-          const maxBL = getDynamicMaxBL(results);
-          const blW = getPlateBLFrac(progress, maxBL);
+          const blW = getPlateBLFrac(progress, maxBLPlate);
 
           if (inY && dist > 0 && dist < blW) {
             const eta = dist / Math.max(0.005, blW);
             const uNet = this.plateVelocityProfile(eta, params, results);
-            vy = -Math.max(-0.009, Math.min(0.009, uNet * 0.0042));
-            vx = (results.hasReversal && Math.abs(uNet) < 0.08) ? Math.sin(this.time * 5 + p.y * 25) * 0.0014 : -0.0002;
+            vy = -Math.max(-0.0095, Math.min(0.0095, uNet * 0.0068));
+            vx = (results.hasReversal && Math.abs(uNet) < 0.08)
+              ? Math.sin(this.time * 5 + p.y * 25) * 0.0014
+              : -0.00022 * (1 - eta);
             const etaT = Math.min(1, eta / Math.max(0.14, results.blRatio));
-            p.tempFrac += (Math.pow(1 - etaT, 1.8) - p.tempFrac) * 0.14;
+            p.tempFrac += (Math.pow(1 - etaT, 1.7) - p.tempFrac) * 0.16;
           } else {
             const forcedDir = params.flowDir === 'up' ? -1 : 1;
-            vy = forcedDir * Math.min(0.0085, 0.0006 + params.velocity * 0.0038);
-            vx = 0;
+            vy = forcedDir * Math.min(0.0085, 0.0005 + params.velocity * 0.0038);
+            // Sedutan ambien perlahan (entrainment) ke arah lapisan sempadan
+            vx = (inY && dist >= blW && dist < blW + 0.18 && !isZero) ? -0.00045 : 0;
             p.tempFrac *= 0.94;
           }
           if (p.x < b.pxNorm + 0.01) p.x = b.pxNorm + 0.012;
@@ -381,21 +392,15 @@ export class MixedConvectionSim {
           const dx = px - cx, dy = py - cy;
           const dist = Math.hypot(dx, dy);
 
-          // Kelajuan asas paksaan & apungan dalam piksel/frame
           const forcedSpd = Math.min(4.8, 0.15 + params.velocity * 2.1);
           const buoySpd = isZero ? 0 : Math.min(4.2, results.uBuoy * 3.8);
 
-          if (dist < r + r * 0.75) {
-            p.tempFrac += (1 - p.tempFrac) * 0.16;
-          } else {
-            p.tempFrac *= 0.98;
-          }
+          if (dist < r + r * 0.75) p.tempFrac += (1 - p.tempFrac) * 0.16;
+          else p.tempFrac *= 0.98;
 
-          // Vektor halaju bersih zarah: aliran mendatar paksaan + daya apungan menegak (berkadar suhu zarah)
           let vpx = forcedSpd;
           let vpy = dirY * buoySpd * (0.15 + p.tempFrac * 1.15);
 
-          // Jika berada di belakang kepulan, selaraskan arah zarah panas dengan vektor (ux, uy)
           const proj = dx * ux + dy * uy;
           if (proj > 0 && p.tempFrac > 0.12 && !isZero) {
             const totalSpd = Math.hypot(forcedSpd, buoySpd * p.tempFrac);
@@ -407,13 +412,11 @@ export class MixedConvectionSim {
           vx = vpx / W;
           vy = vpy / H;
 
-          // Halangan pepejal
           const minR = r + 5;
           if (dist < minR && dist > 0.1) {
             const nx = dx / dist, ny = dy / dist;
             p.x = (cx + nx * minR) / W;
             p.y = (cy + ny * minR) / H;
-            // Gelongsor tangen
             vy += (dy >= 0 ? 1 : -1) * (forcedSpd * 0.7) / H;
           }
         }
@@ -421,28 +424,59 @@ export class MixedConvectionSim {
         p.vx = vx; p.vy = vy;
         p.x += vx; p.y += vy;
 
-        if (p.y < 0.02 || p.y > 0.98 || p.x < 0.02 || p.x > 0.93) {
+        // Kitar semula zarah: wrap ikut pinggir BERTENTANGAN supaya tiada pengumpulan di satu pinggir!
+        const outTop = p.y < 0.02;
+        const outBot = p.y > 0.98;
+        const outLeft = p.x < 0.02;
+        const outRight = p.x > 0.93;
+        const expired = p.age > p.maxAge;
+
+        if (outTop || outBot || outLeft || outRight || expired) {
+          p.age = 0;
+          p.maxAge = 220 + Math.floor(Math.random() * 180);
+          p.tempFrac = 0; p.vx = 0; p.vy = 0;
+
           if (params.geometry === 'plate') {
-            p.x = 0.265 + Math.random() * 0.64;
-            const growthUp = this.isPlateGrowthUp(params, results);
-            p.y = growthUp ? (0.88 + Math.random() * 0.09) : (0.03 + Math.random() * 0.09);
+            if (expired) {
+              // Kitaran hayat rawak di seluruh domain supaya zon halaju perlahan kekal sekata
+              const fresh = this.spawnParticle('plate', Math.random() < 0.45);
+              p.x = fresh.x; p.y = fresh.y;
+            } else if (outTop) {
+              // Keluar atas -> masuk semula dari BAWAH
+              p.y = 0.91 + Math.random() * 0.06;
+              p.x = Math.random() < 0.40 ? (0.262 + Math.random() * 0.22) : (0.265 + Math.random() * 0.64);
+            } else if (outBot) {
+              // Keluar bawah -> masuk semula dari ATAS
+              p.y = 0.03 + Math.random() * 0.06;
+              p.x = Math.random() < 0.40 ? (0.262 + Math.random() * 0.22) : (0.265 + Math.random() * 0.64);
+            } else {
+              p.x = 0.265 + Math.random() * 0.64;
+              p.y = 0.05 + Math.random() * 0.90;
+            }
           } else {
-            // Jika Semulajadi Dominan (Ri > 10), jana sebahagian zarah dari bawah/atas objek
-            if (results.Ri > 10 && Math.random() < 0.65) {
-              p.x = 0.18 + Math.random() * 0.48;
-              p.y = isHot ? (0.86 + Math.random() * 0.10) : (0.04 + Math.random() * 0.10);
+            if (expired) {
+              p.x = 0.04 + Math.random() * 0.86;
+              p.y = 0.05 + Math.random() * 0.90;
+            } else if (outRight) {
+              p.x = 0.03 + Math.random() * 0.06;
+              p.y = 0.06 + Math.random() * 0.88;
+            } else if (outTop) {
+              p.y = 0.90 + Math.random() * 0.07;
+              p.x = 0.08 + Math.random() * 0.72;
+            } else if (outBot) {
+              p.y = 0.03 + Math.random() * 0.07;
+              p.x = 0.08 + Math.random() * 0.72;
             } else {
               p.x = 0.03 + Math.random() * 0.08;
-              p.y = 0.08 + Math.random() * 0.84;
+              p.y = 0.06 + Math.random() * 0.88;
             }
           }
-          p.tempFrac = 0; p.vx = 0; p.vy = 0;
         }
       }
 
       const localT = params.Tinf + p.tempFrac * (params.Ts - params.Tinf);
       const pRGB = tempToRGB(localT);
-      const pColor = `rgba(${pRGB.r}, ${pRGB.g}, ${pRGB.b}, ${0.48 + p.tempFrac * 0.52})`;
+      const pColor = `rgba(${pRGB.r}, ${pRGB.g}, ${pRGB.b}, ${0.50 + p.tempFrac * 0.50})`;
       const px = p.x * W, py = p.y * H;
 
       let dxPx = p.vx * W * 10, dyPx = p.vy * H * 10;
